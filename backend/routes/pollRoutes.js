@@ -2,6 +2,7 @@ import express from "express";
 import mongoose from "mongoose";
 import Poll from "../models/Poll.js";
 import { getIO } from "../socket.js";
+import { requireAuth } from "../middleware/auth.js";
 
 const router = express.Router();
 
@@ -31,47 +32,41 @@ router.post("/", async (req, res) => {
 });
 
 // 🟢 Bỏ phiếu (vote)
-router.post("/:id/vote", async (req, res) => {
+router.post("/:id/vote", requireAuth, async (req, res) => {
   try {
-    console.log("Vote request received:", { pollId: req.params.id, body: req.body });
-    
+    const userId = req.userId;
+    console.log("Vote request received:", { pollId: req.params.id, userId, body: req.body });
+
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ error: "Invalid poll ID format" });
     }
 
     const poll = await Poll.findById(req.params.id);
-    if (!poll) {
-      console.log("Poll not found:", req.params.id);
-      return res.status(404).json({ error: "Poll not found" });
+    if (!poll) return res.status(404).json({ error: "Poll not found" });
+
+    // prevent double voting: check if user already voted
+    const already = poll.votesBy && poll.votesBy.find(v => v.userId === String(userId));
+    if (already) {
+      return res.status(400).json({ error: 'User already voted on this poll' });
     }
 
     const { optionIndex } = req.body;
     if (optionIndex === undefined || !poll.options[optionIndex]) {
-      console.log("Invalid option index:", { optionIndex, availableOptions: poll.options.length });
       return res.status(400).json({ error: "Invalid option index" });
     }
 
     poll.options[optionIndex].votes++;
-    
+    poll.votesBy = poll.votesBy || [];
+    poll.votesBy.push({ userId: String(userId), optionIndex });
+
     try {
       await poll.save();
-      console.log("Vote recorded successfully:", { 
-        pollId: poll._id, 
-        optionIndex, 
-        newVoteCount: poll.options[optionIndex].votes 
-      });
     } catch (saveError) {
       console.error("Error saving poll:", saveError);
       return res.status(500).json({ error: "Failed to save vote" });
     }
 
-    try {
-      getIO().emit("pollUpdated", poll);
-      console.log("Socket event emitted for poll update");
-    } catch (socketError) {
-      console.error("Socket emit error:", socketError);
-      // Continue with the response even if socket emit fails
-    }
+    try { getIO().emit('pollUpdated', poll); } catch (socketError) { console.error('Socket emit error:', socketError); }
 
     res.json(poll);
   } catch (err) {

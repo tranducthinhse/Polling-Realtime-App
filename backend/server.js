@@ -4,6 +4,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createServer } from "http";
 import pollRoutes from "./routes/pollRoutes.js";
+import authRoutes from "./routes/authRoutes.js";
 import { initIO } from "./socket.js";
 
 dotenv.config();
@@ -32,6 +33,7 @@ app.get('/health', (req, res) => {
 });
 
 app.use("/api/polls", pollRoutes);
+app.use("/api/auth", authRoutes);
 
 // Connect to MongoDB
 const startServer = async () => {
