@@ -83,18 +83,53 @@ router.post("/:id/vote", async (req, res) => {
 // 🟢 Like poll
 router.post("/:id/like", async (req, res) => {
   try {
+    const { userId } = req.body;
+
+    if (!userId) {
+      return res.status(400).json({ error: "Missing userId in request body" });
+    }
+
     const poll = await Poll.findById(req.params.id);
     if (!poll) {
       return res.status(404).json({ error: "Poll not found" });
     }
-    poll.likes++;
-    await poll.save();
+
+    // toggle like: if user already liked, remove like; otherwise add
+    const alreadyLiked = poll.likedBy && poll.likedBy.includes(userId);
+    if (alreadyLiked) {
+      poll.likedBy = poll.likedBy.filter(id => id !== userId);
+      poll.likes = Math.max(0, (poll.likes || 1) - 1);
+    } else {
+      poll.likedBy = poll.likedBy || [];
+      poll.likedBy.push(userId);
+      poll.likes = (poll.likes || 0) + 1;
+    }
+
+    try {
+      await poll.save();
+    } catch (saveError) {
+      console.error("Error saving poll like change:", saveError);
+      return res.status(500).json({ error: "Failed to update like" });
+    }
+
     try {
       getIO().emit("pollUpdated", poll);
     } catch (socketError) {
       console.error("Socket emit error:", socketError);
     }
+
     res.json(poll);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 🟢 Get polls liked by a specific user
+router.get('/liked/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const polls = await Poll.find({ likedBy: userId });
+    res.json(polls);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
